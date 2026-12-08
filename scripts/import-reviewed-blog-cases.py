@@ -6,6 +6,7 @@ Requires beautifulsoup4 for --apply. New, unreviewed posts are only reported.
 import argparse
 import importlib.util
 import json
+import hashlib
 from pathlib import Path
 import urllib.parse
 import urllib.request
@@ -24,21 +25,34 @@ def fetch(url):
 
 
 def write_json(path, value):
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_bytes((json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def category_posts():
+    posts = {}
+    page = 1
+    while True:
+        raw = fetch(f"https://blog.naver.com/PostTitleListAsync.naver?blogId=aspec-tech&currentPage={page}&categoryNo=6&countPerPage=30").decode("utf-8")
+        listing = json.loads(raw.replace("\\'", "'"))
+        before = len(posts)
+        for post in listing["postList"]:
+            posts[post["logNo"]] = post
+        if len(posts) >= int(listing["totalCount"]):
+            return posts
+        if len(posts) == before:
+            raise RuntimeError("Category pagination stopped before all posts were read")
+        page += 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--manifest", default="data/blog-case-additions.json")
     args = parser.parse_args()
     data_path = ROOT / "data/case-studies.json"
     payload = json.loads(data_path.read_text(encoding="utf-8"))
-    manifest = json.loads((ROOT / "data/blog-case-additions.json").read_text(encoding="utf-8"))
-    raw = fetch("https://blog.naver.com/PostTitleListAsync.naver?blogId=aspec-tech&currentPage=1&categoryNo=6&countPerPage=30").decode("utf-8")
-    # Naver emits an invalid JSON escape in the unrelated pagingHtml field.
-    listing = json.loads(raw.replace("\\'", "'"))
-    if int(listing["totalCount"]) > len(listing["postList"]):
-        raise RuntimeError("Category exceeds one page; extend pagination before importing")
+    manifest = json.loads((ROOT / args.manifest).read_text(encoding="utf-8"))
+    posts = category_posts()
     known = set(LEGACY_IDS)
     for case in payload["cases"]:
         provenance = case.get("source", {})
@@ -48,8 +62,7 @@ def main():
         for value in case.values():
             if isinstance(value, dict) and "sourceUrl" in value:
                 known.add(value["sourceUrl"].rstrip("/").split("/")[-1])
-    posts = {p["logNo"]: p for p in listing["postList"]}
-    missing = [p for p in listing["postList"] if p["logNo"] not in known]
+    missing = [p for p in posts.values() if p["logNo"] not in known]
     for post in missing:
         print(post["logNo"], urllib.parse.unquote_plus(post["title"]))
     print(f'category_posts={len(posts)} missing={len(missing)}')
@@ -72,14 +85,21 @@ def main():
             raise RuntimeError(f"Missing body: {pid}")
         images = []
         seen = set()
-        for img in body.select("img.se-image-resource"):
+        hashes = set()
+        for source_index, img in enumerate(body.select("img.se-image-resource")):
+            if source_index in reviewed.get("excludeImageIndices", []):
+                continue
             url = img.get("data-lazy-src") or img.get("src")
-            if not url or url in seen or "ChatGPT_Image" in url:
+            if not url or url in seen or "ChatGPT" in urllib.parse.unquote(url):
                 continue
             seen.add(url)
             if urllib.parse.urlparse(url).hostname not in {"postfiles.pstatic.net", "blogfiles.pstatic.net"}:
                 raise RuntimeError(f"Unexpected image host: {url}")
             image = fetch(url)
+            digest = hashlib.sha256(image).hexdigest()
+            if digest in hashes:
+                continue
+            hashes.add(digest)
             if image.startswith(b"\xff\xd8\xff"):
                 ext = "jpg"
             elif image.startswith(b"\x89PNG"):
@@ -91,10 +111,10 @@ def main():
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(image)
             caption = reviewed["imageCaption"] + f" {len(images)+1}"
-            images.append({"src": relative, "alt": caption, "caption": caption})
+            images.append({"src": relative, "alt": caption, "caption": caption, "sourceUrl": url})
         if not images:
             raise RuntimeError(f"No project images: {pid}")
-        case = {k: v for k, v in reviewed.items() if k not in {"postId", "reviewNote", "imageCaption"}}
+        case = {k: v for k, v in reviewed.items() if k not in {"postId", "reviewNote", "imageCaption", "excludeImageIndices"}}
         case.update(
             published=True, lastmod=manifest["reviewedOn"], categoryLabel=reviewed["industry"],
             heroImage=images[0]["src"], heroImageAlt=images[0]["alt"],
@@ -104,6 +124,16 @@ def main():
             projectSummary={"inspectionTarget": reviewed["industry"], "inspectionPurpose": reviewed["summary"]},
             source={"postId": pid, "sourceUrl": source_url, "reviewedOn": manifest["reviewedOn"]},
         )
+        for section in case.get("articleSections", []):
+            section["images"] = [images[i - 1] for i in section.pop("imageNumbers", [])]
+            for image in section["images"]:
+                image["caption"] = section["title"] + " · " + reviewed["imageCaption"]
+                image["alt"] = image["caption"]
+        if case.get("articleSections"):
+            referenced = {i["src"] for s in case["articleSections"] for i in s["images"]}
+            remaining = [i for i in images if i["src"] not in referenced]
+            if remaining:
+                case["articleSections"].append({"title": "추가 검사 이미지", "body": "", "images": remaining})
         additions.append(case)
         records.append({"postId": pid, "sourceUrl": source_url, "slug": reviewed["slug"], "imageCount": len(images), "reviewNote": reviewed.get("reviewNote", "")})
 
@@ -125,7 +155,7 @@ def main():
     write_json(data_path, payload)
     builder.write_preserving_newlines(builder.PORTFOLIO_PATH, builder.build_portfolio(payload["cases"]))
     builder.write_preserving_newlines(builder.SITEMAP_PATH, builder.build_sitemap(payload["cases"]))
-    write_json(ROOT / "docs/blog-case-import-2026-11.json", {"importedOn": manifest["reviewedOn"], "sources": records})
+    write_json(ROOT / f'docs/blog-case-import-{manifest["reviewedOn"]}.json', {"importedOn": manifest["reviewedOn"], "sources": records})
     print(f"Imported {len(additions)} cases; existing detail pages left unchanged")
     return 0
 

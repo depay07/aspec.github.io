@@ -587,6 +587,28 @@ def render_process_detail(case: dict[str, Any], lookup: dict[str, dict[str, Any]
     return GENERATED_MARKER + "\n" + output
 
 
+def article_sections(case: dict[str, Any]) -> str:
+    sections = []
+    for index, section in enumerate(case["articleSections"], 1):
+        figures = "".join(
+            f'<figure><img src="{escape(nested_asset(image["src"]))}" '
+            f'alt="{escape(image["alt"])}" loading="lazy" decoding="async">'
+            f'<figcaption>{escape(image["caption"])}</figcaption></figure>'
+            for image in section.get("images", [])
+        )
+        gallery = f'<div class="case-gallery" style="margin-top:2rem">{figures}</div>' if figures else ""
+        sections.append(
+            f'<section class="case-story-section" aria-labelledby="article-{index}">'
+            '<div class="case-study-inner"><div class="case-story-heading">'
+            f'<p class="case-story-index">Detail {index:02}</p><h2 id="article-{index}">{escape(section["title"])}</h2></div>'
+            f'<div class="case-story-copy">{text_blocks(section["body"])}</div>{gallery}</div></section>'
+        )
+    source = case.get("source", {}).get("sourceUrl")
+    if source:
+        sections.append('<div class="case-study-inner"><p><a href="' + escape(source) + '">ASPEC 블로그에서 프로젝트 원문 보기</a></p></div>')
+    return "\n".join(sections)
+
+
 def render_detail(case: dict[str, Any], lookup: dict[str, dict[str, Any]], template: str) -> str:
     canonical = f"https://www.aspec-tech.co.kr/case-studies/{case['slug']}.html"
     title = f"{case['title']} 구축사례 | ASPEC"
@@ -638,7 +660,7 @@ def render_detail(case: dict[str, Any], lookup: dict[str, dict[str, Any]], templ
         "SYSTEM_ITEMS": system_items(case),
         "INSPECTION_METHOD": text_blocks(case["inspectionMethod"]),
         "PROCESS_ITEMS": process_items(case["inspectionMethod"]),
-        "GALLERY_SECTION": gallery_section(case),
+        "GALLERY_SECTION": article_sections(case) if case.get("articleSections") else gallery_section(case),
         "RESULTS_SECTION": results_section(case),
         "TECHNOLOGY_ITEMS": technology_items(case),
         "RELATED_CASES_SECTION": related_cases_section(case, lookup),

@@ -1,0 +1,33 @@
+{
+  "importedOn": "2026-12-08",
+  "sources": [
+    {
+      "postId": "224471020935",
+      "sourceUrl": "https://blog.naver.com/aspec-tech/224471020935",
+      "slug": "straw-package-ai-barcode-sorting",
+      "imageCount": 26,
+      "reviewNote": "원문 제목에는 패턴매칭이라는 표현이 있지만 본문에 명시된 실제 적용 도구는 AI Object Detection이다. 첫 표지 이미지는 제외하고 검사·현장 이미지를 사용했다."
+    },
+    {
+      "postId": "224460324563",
+      "sourceUrl": "https://blog.naver.com/aspec-tech/224460324563",
+      "slug": "press-terminal-dual-camera-dimension-inspection",
+      "imageCount": 4,
+      "reviewNote": ""
+    },
+    {
+      "postId": "224423202737",
+      "sourceUrl": "https://blog.naver.com/aspec-tech/224423202737",
+      "slug": "logistics-box-color-blob-orientation",
+      "imageCount": 7,
+      "reviewNote": ""
+    },
+    {
+      "postId": "224412831240",
+      "sourceUrl": "https://blog.naver.com/aspec-tech/224412831240",
+      "slug": "steel-weld-presence-line-search",
+      "imageCount": 4,
+      "reviewNote": ""
+    }
+  ]
+}
